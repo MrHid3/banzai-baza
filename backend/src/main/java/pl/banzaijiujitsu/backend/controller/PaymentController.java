@@ -65,8 +65,8 @@ public class PaymentController {
         Payment payment = new Payment();
 
         if (req.year != null && req.month != null) {
-            Month month = Month.of(req.month);
-            LocalDate paymentMonth = LocalDate.of(req.year, month, 1);
+            Month month = Month.of(req.month > 12 ? req.month - 12 : req.month);
+            LocalDate paymentMonth = LocalDate.of(req.year + (req.month > 12 ? 1 : 0), month, 1);
             Optional<Payment> optionalPayment = paymentService.findByMonthAndMember(LocalDate.from(paymentMonth), member);
             if (optionalPayment.isPresent()) {
                 payment = optionalPayment.get();
@@ -74,7 +74,7 @@ public class PaymentController {
                     throw new InvalidPaymentException("TOO_EARLY");
                 }
             }
-            payment.setMonth(LocalDate.of(req.year, month, 1));
+            payment.setMonth(paymentMonth);
         } else if (PaymentType.valueOf(req.paymentType) != PaymentType.STARTING_FEE) {
             throw new InvalidPaymentException("MONTH_NEEDED");
         }

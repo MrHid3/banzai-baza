@@ -63,13 +63,20 @@
         return month.toString().length == 1 ? '0' + month.toString() : month.toString();
     };
 
-    function resolveMonthKey(i: number): string {
-        const month = currentMonth - i;
-        if (month > 0) {
-            return `${currentYear}-${monthString(month)}-01`;
-        } else {
-            return `${currentYear - 1}-${monthString(month + 12)}-01`;
-        }
+
+    function resolvePeriod(offset: number) {
+        // Date handles year rollover both directions
+        const date = new Date(currentYear, currentMonth - 1 + offset, 1);
+        const month = date.getMonth() + 1;
+        const year = date.getFullYear();
+        return {month, year, key: `${year}-${monthString(month)}-01`};
+    }
+
+    const periods = [-1, 0, 1].map(resolvePeriod); // previous, current, next
+
+    function isBeforeStart(payerStart: string, year: number, month: number) {
+        const start = new Date(payerStart);
+        return year * 12 + month < start.getFullYear() * 12 + start.getMonth() + 1;
     }
 
     const multiplierMap = new Map(
@@ -84,7 +91,7 @@
     );
 
     let monthTotals = $derived.by(() => {
-        const keys = [1, 0, -1].map(resolveMonthKey);
+        const keys = periods.map(p => p.key);
         const totals = keys.map(() => ({DEBIT: 0, CASH: 0}));
         for (const m of filteredMembers) {
             for (const p of m.member.payments) {
@@ -99,7 +106,7 @@
         let totals = {DEBIT: 0, CASH: 0};
         for (const m of filteredMembers) {
             for (const p of m.member.payments) {
-                if(p.paymentType == "STARTING_FEE"){
+                if (p.paymentType == "STARTING_FEE") {
                     totals[p.paymentMethod] += p.amount
                 }
             }
@@ -120,11 +127,11 @@
 
 
 {#snippet payment(payment, type, month, year, payerUuid, payerStart)}
-    {#if type != "STARTING_FEE" && new Date(payerStart).getMonth() - new Date(`${year}-${monthString(month)}`).getMonth() > 0}
+    {#if type != "STARTING_FEE" && isBeforeStart(payerStart, year, month)}
         <abbr class="td payment ok border-none! w-full! xl:max-w-1/4! xl:w-1/4"
               title="Nie chodził"
               style="font-style: unset; text-decoration: unset">
-                <span>0</span>
+            <span>0</span>
         </abbr>
     {:else if payment}
         <abbr class="td payment ok border-none! w-full! xl:max-w-1/4! xl:w-1/4"
@@ -176,10 +183,13 @@
                         <div
                                 class="bg-(--background-secondary)! absolute! top-1/2 left-1/2 rounded-md -translate-x-1/2 translate-y-[-200%] flex flex-col gap-5 p-2 md:w-1/4!:w-full! h-fit">
                                 <textarea name="comment"
-                                          class="bg-(--input) text-(--text-secondary) block rounded-md p-2! h-20! shadow-md shadow-slate-950/40" value={commentDrafts[k] ?? payment?.comment ?? ''}
+                                          class="bg-(--input) text-(--text-secondary) block rounded-md p-2! h-20! shadow-md shadow-slate-950/40"
+                                          value={commentDrafts[k] ?? payment?.comment ?? ''}
                                           oninput={(e) => commentDrafts[k] = e.currentTarget.value}></textarea>
                             <button type="button" onclick={() => openComment = ""}
-                                    class="block text-gray-200 bg-(--click) rounded-sm! text-2xl cursor-pointer p-1! hover:bg-neutral-800 duration-200 shadow-md shadow-slate-950/40">Zapisz</button>
+                                    class="block text-gray-200 bg-(--click) rounded-sm! text-2xl cursor-pointer p-1! hover:bg-neutral-800 duration-200 shadow-md shadow-slate-950/40">
+                                Zapisz
+                            </button>
                         </div>
                     </div>
                 {/if}
@@ -198,11 +208,14 @@
 <div class="bg-(--background-primary) shadow-md shadow-slate-950/20 rounded-2xl p-4">
     <a class="absolute top-16 left-4 p-3 rounded-xl bg-neutral-200 border-2 border-neutral-400 text-neutral-400 hover:text-neutral-600 hover:text-shadow-2 hover:text-shadow-black/20 duration-200 desktop"
        href={resolve('/paymentHistory')}>Szczegóły</a>
-    <div class="bg-(--background-secondary) text-(--text-primary-dark) shadow-md shadow-slate-950/20 flex flex-col xl:flex-row gap-2" id="filterHolder">
+    <div class="bg-(--background-secondary) text-(--text-primary-dark) shadow-md shadow-slate-950/20 flex flex-col xl:flex-row gap-2"
+         id="filterHolder">
         <span class="desktop">Znajdź:</span>
-        <input bind:value={memberTextFilter} class="input bg-(--input) text-(--text-primary)!" type="text" placeholder={isMobile.current? "Znajdź..." : ""}/>
+        <input bind:value={memberTextFilter} class="input bg-(--input) text-(--text-primary)!" type="text"
+               placeholder={isMobile.current? "Znajdź..." : ""}/>
         <span class="desktop">Filtruj po lokalizacji:</span>
-        <LocationSelect all={true} bind:location={selectedLocation} short={false} mobile={isMobile.current}></LocationSelect>
+        <LocationSelect all={true} bind:location={selectedLocation} short={false}
+                        mobile={isMobile.current}></LocationSelect>
         <span class="desktop">Filtruj po kategorii:</span>
         <select bind:value={selectedCategory} class="input text-(--text-primary) p-2!">
             <option value={-1}>Wszystkie{isMobile.current ? " kategorie" : ""}</option>
@@ -296,12 +309,12 @@
                                 member.member.createdAt
                             )}
                         {/if}
-                        {#each [1, 0, -1] as i}
+                        {#each periods as period (period.key)}
                             {@render payment(
-                                member.payments.find((a) => a.month == `${currentYear}-${monthString(currentMonth - i)}-01`),
+                                member.payments.find((a) => a.month == period.key),
                                 "MONTHLY_FEE",
-                                currentMonth - i > 0 ? currentMonth - i : currentMonth - i + 12,
-                                currentMonth - i > 0 ? currentYear : currentYear - 1,
+                                period.month,
+                                period.year,
                                 member.member.uuid,
                                 member.member.createdAt
                             )}
@@ -335,15 +348,15 @@
                     member.member.uuid,
                     member.member.createdAt
                 )}</span></div>
-                {#each [1, 0, -1] as i}
+                {#each periods as period (period.key)}
                     <div class="horizontal flex"><span
-                            class="bold flex-1 flex items-center">{(monthNames[currentMonth - i]).substring(0, 3)}</span><span
+                            class="bold flex-1 flex items-center">{monthNames[period.month].substring(0, 3)}</span><span
                             class="flex-3">
                 {@render payment(
-                    member.payments.find((a) => a.month == `${currentYear}-${monthString(currentMonth - i)}-01`),
+                    member.payments.find((a) => a.month == period.key),
                     "MONTHLY_FEE",
-                    currentMonth - i > 0 ? currentMonth - i : currentMonth - i + 12,
-                    currentMonth - i > 0 ? currentYear : currentYear - 1,
+                    period.month,
+                    period.year,
                     member.member.uuid,
                     member.member.createdAt
                 )}
